@@ -14,6 +14,7 @@ class Settings(BaseSettings):
 
     # Stripe
     stripe_api_key: str = ""
+    stripe_webhook_secret: str = ""
 
     class Config:
         env_file = ".env"

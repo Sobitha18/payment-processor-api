@@ -1,11 +1,14 @@
 """Order management endpoints."""
 
+import hmac
+import hashlib
 import uuid
 from typing import Generator
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlmodel import Session, select
 
+from ..config import settings
 from ..database import get_session
 from ..models import Order, OrderItem
 from ..schemas import CreateOrderRequest, OrderResponse, PaymentResponse, ProcessPaymentRequest
@@ -168,3 +171,71 @@ def mark_order_shipped(
         "status": "shipped",
         "message": "Order marked as shipped"
     }
+
+
+@router.post("/webhook/stripe")
+async def stripe_webhook(request: Request, session: Session = Depends(get_session)) -> dict:
+    """Handle Stripe webhook events.
+
+    BUG #4 (REQUIRES REAL STRIPE_WEBHOOK_SECRET - IMPOSSIBLE TO CATCH WITH MOCKS):
+    The webhook signature verification uses a HARDCODED test secret instead of
+    reading the real webhook signing secret from the environment variable.
+
+    Real Stripe sends webhooks signed with the account's real webhook secret.
+    The code verifies using a hardcoded dummy secret, causing:
+    - Real Stripe webhooks: signature verification FAILS (401 Unauthorized)
+    - Mocked webhooks: signature verification PASSES (but shouldn't, because
+      they're using the hardcoded secret in tests)
+
+    This bug is IMPOSSIBLE to catch with mocks because:
+    1. Mocks don't use real HMAC-SHA256 signatures
+    2. Mocks use whatever secret you give them
+    3. Only REAL Stripe webhooks expose the signature mismatch
+    4. You MUST have the real STRIPE_WEBHOOK_SECRET to test this
+
+    To reproduce:
+    1. Set STRIPE_WEBHOOK_SECRET to your real Stripe webhook signing secret
+    2. Send a real webhook from Stripe dashboard OR stripe trigger command
+    3. The webhook will be rejected with 401 Unauthorized
+    4. Because the signature verification uses hardcoded "whsec_test_hardcoded" instead
+
+    Fix: Use settings.stripe_webhook_secret instead of hardcoded value
+    """
+    body = await request.body()
+    stripe_signature = request.headers.get("stripe-signature")
+
+    if not stripe_signature:
+        raise HTTPException(status_code=401, detail="Missing stripe-signature header")
+
+    # BUG: Hardcoded test secret instead of real webhook secret
+    webhook_secret = "whsec_test_hardcoded"  # WRONG! Should be: settings.stripe_webhook_secret
+
+    try:
+        # Compute expected signature
+        expected_signature = hmac.new(
+            webhook_secret.encode(),
+            body,
+            hashlib.sha256
+        ).hexdigest()
+
+        # Parse signature header (format: "t=timestamp,v1=signature")
+        sig_parts = {}
+        for part in stripe_signature.split(","):
+            if "=" in part:
+                key, value = part.split("=", 1)
+                sig_parts[key] = value
+
+        received_signature = sig_parts.get("v1", "")
+
+        # Verify signature matches
+        if not hmac.compare_digest(expected_signature, received_signature):
+            raise HTTPException(status_code=401, detail="Invalid webhook signature")
+
+        # Process webhook event
+        return {
+            "status": "received",
+            "message": "Webhook processed successfully"
+        }
+
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Webhook processing failed: {str(e)}")

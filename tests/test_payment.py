@@ -32,6 +32,21 @@ class TestPaymentCalculation:
         discount = payment.calculate_discount(10000, 50.0)
         assert discount == 5000, f"Expected 5000 cents ($50.00), got {discount} cents"
 
+    def test_calculate_discount_negative_percent_does_not_raise(self):
+        """Negative discount_percent should not raise, just increase the total."""
+        discount = payment.calculate_discount(10000, -10.0)
+        assert discount == -1000
+
+    def test_calculate_discount_invalid_type_raises_value_error(self):
+        """Non-numeric discount_percent should raise a clear ValueError."""
+        with pytest.raises(ValueError):
+            payment.calculate_discount(10000, "abc")
+
+    def test_calculate_discount_none_raises_value_error(self):
+        """None discount_percent should raise a clear ValueError."""
+        with pytest.raises(ValueError):
+            payment.calculate_discount(10000, None)
+
     def test_calculate_tax(self):
         """Test tax calculation (10% tax rate)."""
         tax = payment.calculate_tax(10000)

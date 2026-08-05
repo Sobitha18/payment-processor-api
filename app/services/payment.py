@@ -6,15 +6,18 @@ from decimal import Decimal
 def calculate_discount(subtotal_cents: int, discount_percent: float) -> int:
     """Calculate discount amount in cents.
 
-    BUG #1 (REPRODUCIBLE - NO CREDENTIALS):
-    The discount calculation is wrong. It applies the discount to the final
-    price instead of the subtotal. This causes incorrect pricing.
+    discount_percent is on a 0-100 scale (e.g. 10.0 means 10%), so the
+    amount is scaled down by 100 to get the fraction to apply.
 
-    Expected: discount_cents = subtotal * (discount_percent / 100)
-    Actual: discount_cents = subtotal * discount_percent (missing division by 100)
+    Raises:
+        ValueError: If discount_percent is not a valid number.
     """
-    # BUG: Missing division by 100, so discount_percent is treated as 0-1 scale instead of 0-100
-    discount_cents = int(subtotal_cents * discount_percent)
+    try:
+        discount_percent = float(discount_percent)
+    except (TypeError, ValueError):
+        raise ValueError(f"Invalid discount_percent: {discount_percent!r}")
+
+    discount_cents = int(subtotal_cents * (discount_percent / 100))
     return discount_cents
 
 

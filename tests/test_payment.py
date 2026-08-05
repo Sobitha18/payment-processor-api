@@ -32,6 +32,11 @@ class TestPaymentCalculation:
         discount = payment.calculate_discount(10000, 50.0)
         assert discount == 5000, f"Expected 5000 cents ($50.00), got {discount} cents"
 
+    def test_calculate_discount_100_percent(self):
+        """Test 100% discount equals the full subtotal."""
+        discount = payment.calculate_discount(10000, 100.0)
+        assert discount == 10000, f"Expected 10000 cents ($100.00), got {discount} cents"
+
     def test_calculate_tax(self):
         """Test tax calculation (10% tax rate)."""
         tax = payment.calculate_tax(10000)

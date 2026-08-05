@@ -47,6 +47,97 @@ class TestPaymentCalculation:
         with pytest.raises(ValueError):
             payment.calculate_discount(10000, None)
 
+    def test_calculate_discount_fractional_percent(self):
+        """Test fractional discount percentage (e.g., 10.5%)."""
+        discount = payment.calculate_discount(10000, 10.5)
+        assert discount == 1050  # 10.5% of 10000 = 1050
+
+    def test_calculate_discount_very_small_percent(self):
+        """Test very small discount percentage (e.g., 0.1%)."""
+        discount = payment.calculate_discount(10000, 0.1)
+        assert discount == 10  # 0.1% of 10000 = 10
+
+    def test_calculate_discount_large_subtotal(self):
+        """Test with a large subtotal amount."""
+        discount = payment.calculate_discount(999999, 10.0)
+        assert discount == 99999  # 10% of 999999
+
+    def test_calculate_discount_zero_subtotal(self):
+        """Test discount calculation with zero subtotal."""
+        discount = payment.calculate_discount(0, 10.0)
+        assert discount == 0
+
+    def test_calculate_discount_100_percent(self):
+        """Test 100% discount (full amount)."""
+        discount = payment.calculate_discount(10000, 100.0)
+        assert discount == 10000  # 100% discount = full subtotal
+
+    def test_calculate_discount_over_100_percent(self):
+        """Test discount over 100% (returns more than subtotal)."""
+        discount = payment.calculate_discount(10000, 150.0)
+        assert discount == 15000  # 150% of 10000
+
+    def test_calculate_discount_bool_converts(self):
+        """Boolean discount_percent converts to float (True=1.0, False=0.0)."""
+        discount_true = payment.calculate_discount(10000, True)
+        assert discount_true == 100  # 1.0% of 10000
+        discount_false = payment.calculate_discount(10000, False)
+        assert discount_false == 0  # 0.0% of 10000
+
+    def test_calculate_discount_list_raises_value_error(self):
+        """List discount_percent should raise ValueError."""
+        with pytest.raises(ValueError):
+            payment.calculate_discount(10000, [10])
+
+    def test_calculate_discount_dict_raises_value_error(self):
+        """Dict discount_percent should raise ValueError."""
+        with pytest.raises(ValueError):
+            payment.calculate_discount(10000, {"percent": 10})
+
+    def test_calculate_discount_numeric_string_converts(self):
+        """Numeric string discount_percent should be converted to float."""
+        discount = payment.calculate_discount(10000, "10")
+        assert discount == 1000  # String "10" converts to float(10) = 1000
+
+    def test_calculate_discount_float_string_converts(self):
+        """Float string discount_percent should be converted to float."""
+        discount = payment.calculate_discount(10000, "10.5")
+        assert discount == 1050
+
+    def test_calculate_discount_invalid_numeric_string_raises(self):
+        """Invalid numeric string should raise ValueError."""
+        with pytest.raises(ValueError):
+            payment.calculate_discount(10000, "10.5.5")
+
+    def test_calculate_discount_infinity_raises(self):
+        """Infinity discount should raise OverflowError when converting to int."""
+        with pytest.raises(OverflowError):
+            payment.calculate_discount(10000, float('inf'))
+
+    def test_calculate_discount_nan_raises_value_error(self):
+        """NaN discount raises ValueError when converting to int."""
+        with pytest.raises(ValueError):
+            payment.calculate_discount(10000, float('nan'))
+
+    def test_calculate_discount_negative_zero(self):
+        """Negative zero should work correctly."""
+        discount = payment.calculate_discount(10000, -0.0)
+        assert discount == 0
+
+    def test_calculate_discount_precision_rounding(self):
+        """Test that discount calculation rounds down correctly."""
+        # 10000 * (33.33 / 100) = 3333
+        discount = payment.calculate_discount(10000, 33.33)
+        assert discount == 3333
+        assert isinstance(discount, int)
+
+    def test_calculate_discount_order_total_integration(self):
+        """Test that discount correctly integrates into order total calculation."""
+        result = payment.calculate_order_total(20000, 25.0)
+        assert result["subtotal_cents"] == 20000
+        assert result["discount_cents"] == 5000  # 25% of 20000
+        assert result["total_cents"] == 15000 + 1500  # (20000 - 5000) + tax
+
     def test_calculate_tax(self):
         """Test tax calculation (10% tax rate)."""
         tax = payment.calculate_tax(10000)

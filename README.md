@@ -131,6 +131,42 @@ POST /orders/process-payment
 POST /orders/mark-shipped/{order_id}
 ```
 
+### Stripe Payment Event
+
+Receives Stripe payment lifecycle events and applies them to the order they
+belong to. Requires `STRIPE_WEBHOOK_SECRET`; the raw body is verified against
+that signing secret before anything is applied.
+
+```bash
+POST /orders/payment-event
+Stripe-Signature: t=<timestamp>,v1=<signature>
+
+# Body: the raw Stripe event, e.g.
+{
+  "id": "evt_1",
+  "type": "payment_intent.succeeded",
+  "data": {"object": {"id": "pi_1", "metadata": {"order_id": "ORD-1A2B3C4D"}}}
+}
+```
+
+| Event | Effect |
+| --- | --- |
+| `payment_intent.succeeded` | Order `payment_status` → `completed` |
+| `payment_intent.payment_failed` | Order `payment_status` → `failed`, failure message stored |
+| anything else | Acknowledged, order untouched |
+
+The order is matched on its stored payment intent id, falling back to the
+intent's `order_id` metadata. A `completed` payment is terminal, so redelivered
+success events and late failure events never change it. Responses: `401`
+missing/invalid signature, `400` malformed payload, `404` no matching order,
+`500` no signing secret configured.
+
+Local testing:
+```bash
+stripe listen --forward-to localhost:8000/orders/payment-event
+stripe trigger payment_intent.succeeded
+```
+
 ## Testing Strategy
 
 **Bug #1**: No credentials needed - will be caught immediately

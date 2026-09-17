@@ -7,6 +7,22 @@ import stripe
 from ..config import settings
 
 
+class StripeWebhookError(Exception):
+    """Base error raised while accepting a Stripe webhook event."""
+
+
+class WebhookConfigurationError(StripeWebhookError):
+    """The Stripe webhook signing secret is not configured."""
+
+
+class WebhookSignatureError(StripeWebhookError):
+    """The signature header is missing or does not match the payload."""
+
+
+class WebhookPayloadError(StripeWebhookError):
+    """The webhook payload is not a valid Stripe event document."""
+
+
 def initialize_stripe():
     """Initialize Stripe with API key."""
     if settings.stripe_api_key:
@@ -77,6 +93,7 @@ def process_payment(
             currency="usd",
             description=f"Order {order_id} for {customer_name}",
             receipt_email=customer_email,
+            metadata={"order_id": order_id},
         )
 
         return {
@@ -102,3 +119,52 @@ def process_payment(
             "success": False,
             "error": f"Payment processing failed: {str(e)}",
         }
+
+
+def construct_payment_event(payload: bytes, signature: str | None) -> stripe.Event:
+    """Verify a Stripe webhook signature and return the parsed event.
+
+    Args:
+        payload: The raw request body exactly as Stripe sent it.
+        signature: The value of the ``stripe-signature`` request header.
+
+    Returns:
+        The verified Stripe event.
+
+    Raises:
+        WebhookSignatureError: The header is missing or does not match.
+        WebhookConfigurationError: No webhook signing secret is configured.
+        WebhookPayloadError: The body is not a valid Stripe event document.
+    """
+    if not signature:
+        raise WebhookSignatureError("Missing stripe-signature header")
+
+    webhook_secret = settings.stripe_webhook_secret or os.getenv("STRIPE_WEBHOOK_SECRET")
+    if not webhook_secret:
+        raise WebhookConfigurationError(
+            "STRIPE_WEBHOOK_SECRET environment variable not set. "
+            "Please set it to receive Stripe payment events."
+        )
+
+    try:
+        event = stripe.Webhook.construct_event(payload, signature, webhook_secret)
+    except stripe.error.SignatureVerificationError as e:
+        raise WebhookSignatureError("Invalid webhook signature") from e
+    except (ValueError, AttributeError, TypeError) as e:
+        # Body is not JSON, or is JSON that Stripe cannot read as an event
+        raise WebhookPayloadError("Body is not a readable Stripe event") from e
+
+    if not isinstance(event, dict) or not event.get("type"):
+        raise WebhookPayloadError("Event is missing a type")
+
+    # A signed body still has to carry the envelope Stripe documents, otherwise
+    # every reader of event["data"]["object"] has to defend itself.
+    data = event.get("data")
+    if data is not None:
+        if not isinstance(data, dict):
+            raise WebhookPayloadError("Event data is not an object")
+        event_object = data.get("object")
+        if event_object is not None and not isinstance(event_object, dict):
+            raise WebhookPayloadError("Event data.object is not an object")
+
+    return event

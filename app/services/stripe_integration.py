@@ -102,3 +102,74 @@ def process_payment(
             "success": False,
             "error": f"Payment processing failed: {str(e)}",
         }
+
+
+def attach_payment_method(
+    customer_email: str,
+    payment_method_id: str,
+    stripe_customer_id: str | None = None,
+) -> dict:
+    """Create/reuse a Stripe Customer and attach a PaymentMethod to it.
+
+    Accepts only a tokenized PaymentMethod id (e.g. "pm_..."), never raw
+    card data.
+    """
+    initialize_stripe()
+
+    if not stripe.api_key:
+        return {
+            "success": False,
+            "error": (
+                "STRIPE_API_KEY environment variable not set. "
+                "Please set it to attach a payment method."
+            ),
+        }
+
+    try:
+        if stripe_customer_id is None:
+            customer = stripe.Customer.create(email=customer_email)
+            stripe_customer_id = customer.id
+
+        payment_method = stripe.PaymentMethod.attach(
+            payment_method_id,
+            customer=stripe_customer_id,
+        )
+
+        card = getattr(payment_method, "card", None)
+
+        return {
+            "success": True,
+            "stripe_customer_id": stripe_customer_id,
+            "stripe_payment_method_id": payment_method.id,
+            "brand": getattr(card, "brand", None),
+            "last4": getattr(card, "last4", None),
+            "exp_month": getattr(card, "exp_month", None),
+            "exp_year": getattr(card, "exp_year", None),
+        }
+
+    except stripe.error.CardError as e:
+        return {
+            "success": False,
+            "error": f"Card error: {str(e)}",
+        }
+    except stripe.error.InvalidRequestError as e:
+        return {
+            "success": False,
+            "error": f"Invalid request: {str(e)}",
+        }
+    except stripe.error.AuthenticationError as e:
+        return {
+            "success": False,
+            "error": "Authentication failed - invalid or missing STRIPE_API_KEY",
+            "details": str(e),
+        }
+    except stripe.error.APIError as e:
+        return {
+            "success": False,
+            "error": f"Stripe API error: {str(e)}",
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "error": f"Attaching payment method failed: {str(e)}",
+        }

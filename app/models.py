@@ -40,3 +40,18 @@ class OrderItem(SQLModel, table=True):
     price_cents: int  # Price per unit in cents
 
     created_at: datetime = Field(default_factory=datetime.utcnow)
+
+
+class PaymentMethod(SQLModel, table=True):
+    """A saved payment method for a customer."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    customer_email: str = Field(index=True)
+    stripe_customer_id: str
+    stripe_payment_method_id: str = Field(unique=True, index=True)
+    brand: str | None = None
+    last4: str | None = None
+    exp_month: int | None = None
+    exp_year: int | None = None
+    is_default: bool = Field(default=False)
+    created_at: datetime = Field(default_factory=datetime.utcnow)

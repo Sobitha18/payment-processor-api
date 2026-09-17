@@ -131,6 +131,30 @@ POST /orders/process-payment
 POST /orders/mark-shipped/{order_id}
 ```
 
+### Add Payment Method
+```bash
+POST /payment-methods/add
+{
+  "customer_email": "john@example.com",
+  "payment_method_id": "pm_card_visa",
+  "set_default": true
+}
+```
+
+Saves a payment method for a customer, attaching it to a Stripe Customer
+(created on first use for that email, reused afterwards). The first method
+saved for an email automatically becomes the default; `set_default: true`
+demotes the others. Re-posting the same `payment_method_id` is idempotent —
+it returns the existing record instead of creating a duplicate.
+
+Notes:
+- The endpoint accepts **only** a client-side-tokenized Stripe PaymentMethod
+  id (`pm_...`). It never accepts or stores raw card data; the response
+  carries only non-sensitive display metadata (`brand`, `last4`,
+  `exp_month`, `exp_year`).
+- Like every other endpoint in this app, it is currently **unauthenticated** —
+  any caller can add a payment method for any email address they name.
+
 ## Testing Strategy
 
 **Bug #1**: No credentials needed - will be caught immediately

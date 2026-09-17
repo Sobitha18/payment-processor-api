@@ -52,3 +52,27 @@ class PaymentResponse(BaseModel):
     stripe_payment_intent_id: str | None
     total_cents: int
     error: str | None = None
+
+
+class AddPaymentMethodRequest(BaseModel):
+    """Request to add a new payment method for a customer."""
+
+    customer_email: str
+    payment_method_id: str  # Stripe PaymentMethod id (pm_...) from client-side tokenization
+    set_default: bool = False
+
+
+class PaymentMethodResponse(BaseModel):
+    """Response containing payment method details."""
+
+    id: int
+    customer_email: str
+    stripe_payment_method_id: str
+    brand: str | None = None
+    last4: str | None = None
+    exp_month: int | None = None
+    exp_year: int | None = None
+    is_default: bool
+
+    class Config:
+        from_attributes = True

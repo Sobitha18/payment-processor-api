@@ -3,6 +3,7 @@
 import hmac
 import hashlib
 import uuid
+from datetime import datetime
 from typing import Generator
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -11,10 +12,20 @@ from sqlmodel import Session, select
 from ..config import settings
 from ..database import get_session
 from ..models import Order, OrderItem
-from ..schemas import CreateOrderRequest, OrderResponse, PaymentResponse, ProcessPaymentRequest
+from ..schemas import (
+    CreateOrderRequest,
+    OrderResponse,
+    PaymentEventResponse,
+    PaymentResponse,
+    ProcessPaymentRequest,
+)
 from ..services import payment, stripe_integration
 
 router = APIRouter(prefix="/orders", tags=["orders"])
+
+# Stripe payment lifecycle events this API acts on
+PAYMENT_SUCCEEDED_EVENT = "payment_intent.succeeded"
+PAYMENT_FAILED_EVENT = "payment_intent.payment_failed"
 
 
 @router.post("/create", response_model=OrderResponse)
@@ -113,6 +124,125 @@ def process_payment(
         stripe_payment_intent_id=order.stripe_payment_intent_id,
         total_cents=order.total_cents,
         error=order.payment_error,
+    )
+
+
+def _as_dict(value) -> dict:
+    """Read an optional nested Stripe object, tolerating a non-object value."""
+    return value if isinstance(value, dict) else {}
+
+
+def _find_order_for_payment_intent(session: Session, payment_intent: dict) -> Order | None:
+    """Find the order a Stripe payment intent belongs to.
+
+    Matches on the stored payment intent id first, then falls back to the
+    ``order_id`` metadata Stripe echoes back on the intent.
+    """
+    intent_id = payment_intent.get("id")
+    if intent_id:
+        order = session.execute(
+            select(Order).where(Order.stripe_payment_intent_id == intent_id)
+        ).scalars().first()
+        if order:
+            return order
+
+    metadata = _as_dict(payment_intent.get("metadata"))
+    order_reference = metadata.get("order_id")
+    if order_reference:
+        return session.execute(
+            select(Order).where(Order.order_id == order_reference)
+        ).scalars().first()
+
+    return None
+
+
+@router.post("/payment-event", response_model=PaymentEventResponse)
+async def handle_payment_event(
+    request: Request,
+    session: Session = Depends(get_session),
+) -> PaymentEventResponse:
+    """Handle a Stripe payment event and apply it to the matching order.
+
+    The raw body is verified against the configured webhook signing secret
+    (``STRIPE_WEBHOOK_SECRET``), then the event is applied:
+
+    - ``payment_intent.succeeded`` marks the order ``completed``
+    - ``payment_intent.payment_failed`` marks the order ``failed`` and records
+      the failure message
+
+    A completed payment is terminal: later events never downgrade it, which
+    also makes the endpoint safe to call repeatedly with the same event.
+    Any other event type is acknowledged without touching the order.
+    """
+    payload = await request.body()
+
+    try:
+        event = stripe_integration.construct_payment_event(
+            payload, request.headers.get("stripe-signature")
+        )
+    except stripe_integration.WebhookSignatureError as e:
+        raise HTTPException(status_code=401, detail=str(e))
+    except stripe_integration.WebhookConfigurationError as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    except stripe_integration.WebhookPayloadError as e:
+        raise HTTPException(status_code=400, detail=f"Invalid webhook payload: {str(e)}")
+
+    event_id = event.get("id") or ""
+    event_type = event.get("type") or ""
+
+    if event_type not in (PAYMENT_SUCCEEDED_EVENT, PAYMENT_FAILED_EVENT):
+        return PaymentEventResponse(
+            event_id=event_id,
+            event_type=event_type,
+            handled=False,
+            message=f"Event type '{event_type}' is not handled",
+        )
+
+    payment_intent = _as_dict(_as_dict(event.get("data")).get("object"))
+
+    order = _find_order_for_payment_intent(session, payment_intent)
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found for payment event")
+
+    if order.payment_status == "completed":
+        # Terminal state: a duplicate success needs no write, and a later
+        # failure must not revert an order that was already paid for.
+        return PaymentEventResponse(
+            event_id=event_id,
+            event_type=event_type,
+            handled=False,
+            order_id=order.order_id,
+            payment_status=order.payment_status,
+            stripe_payment_intent_id=order.stripe_payment_intent_id,
+            message="Order payment already completed",
+        )
+
+    intent_id = payment_intent.get("id")
+    if intent_id:
+        order.stripe_payment_intent_id = intent_id
+
+    if event_type == PAYMENT_SUCCEEDED_EVENT:
+        order.payment_status = "completed"
+        order.payment_error = None
+    else:
+        last_error = _as_dict(payment_intent.get("last_payment_error"))
+        order.payment_status = "failed"
+        order.payment_error = last_error.get("message") or "Payment failed"
+
+    order.updated_at = datetime.utcnow()
+
+    session.add(order)
+    session.commit()
+    session.refresh(order)
+
+    return PaymentEventResponse(
+        event_id=event_id,
+        event_type=event_type,
+        handled=True,
+        order_id=order.order_id,
+        payment_status=order.payment_status,
+        stripe_payment_intent_id=order.stripe_payment_intent_id,
+        message=f"Order payment marked as {order.payment_status}",
     )
 
 

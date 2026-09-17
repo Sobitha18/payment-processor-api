@@ -52,3 +52,15 @@ class PaymentResponse(BaseModel):
     stripe_payment_intent_id: str | None
     total_cents: int
     error: str | None = None
+
+
+class PaymentEventResponse(BaseModel):
+    """Response after handling a Stripe payment event."""
+
+    event_id: str
+    event_type: str
+    handled: bool  # True when the event changed the order's payment status
+    order_id: str | None = None
+    payment_status: str | None = None
+    stripe_payment_intent_id: str | None = None
+    message: str

@@ -11,7 +11,14 @@ from sqlmodel import Session, select
 from ..config import settings
 from ..database import get_session
 from ..models import Order, OrderItem
-from ..schemas import CreateOrderRequest, OrderResponse, PaymentResponse, ProcessPaymentRequest
+from ..schemas import (
+    AddPaymentMethodRequest,
+    CreateOrderRequest,
+    OrderResponse,
+    PaymentMethodResponse,
+    PaymentResponse,
+    ProcessPaymentRequest,
+)
 from ..services import payment, stripe_integration
 
 router = APIRouter(prefix="/orders", tags=["orders"])
@@ -113,6 +120,57 @@ def process_payment(
         stripe_payment_intent_id=order.stripe_payment_intent_id,
         total_cents=order.total_cents,
         error=order.payment_error,
+    )
+
+
+@router.post("/add-payment-method", response_model=PaymentMethodResponse)
+def add_payment_method(
+    request: AddPaymentMethodRequest,
+    session: Session = Depends(get_session),
+) -> PaymentMethodResponse:
+    """Attach a Stripe payment method to an order's customer.
+
+    Unlike process_payment, this endpoint is intentionally repeatable (no
+    payment_status guard) so a later call replaces the stored payment
+    method reference, and it responds 400 on a Stripe-side failure instead
+    of persisting an error state, since a declined/invalid card must never
+    be treated as a saved payment method.
+    """
+
+    order = session.get(Order, request.order_id)
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    result = stripe_integration.add_payment_method(
+        order_id=order.order_id,
+        stripe_payment_method_id=request.stripe_payment_method_id,
+        existing_customer_id=order.stripe_customer_id,
+        customer_email=order.customer_email,
+        customer_name=order.customer_name,
+    )
+
+    if not result["success"]:
+        if result.get("stripe_customer_id") and not order.stripe_customer_id:
+            order.stripe_customer_id = result["stripe_customer_id"]
+            session.add(order)
+            session.commit()
+        raise HTTPException(status_code=400, detail=result["error"])
+
+    order.stripe_customer_id = result["stripe_customer_id"]
+    order.stripe_payment_method_id = result["stripe_payment_method_id"]
+
+    session.add(order)
+    session.commit()
+    session.refresh(order)
+
+    return PaymentMethodResponse(
+        order_id=order.order_id,
+        stripe_customer_id=order.stripe_customer_id,
+        stripe_payment_method_id=order.stripe_payment_method_id,
+        card_brand=result["card_brand"],
+        card_last4=result["card_last4"],
+        card_exp_month=result["card_exp_month"],
+        card_exp_year=result["card_exp_year"],
     )
 
 

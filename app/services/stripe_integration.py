@@ -102,3 +102,110 @@ def process_payment(
             "success": False,
             "error": f"Payment processing failed: {str(e)}",
         }
+
+
+def add_payment_method(
+    order_id: str,
+    stripe_payment_method_id: str,
+    existing_customer_id: str | None,
+    customer_email: str,
+    customer_name: str,
+) -> dict:
+    """Attach a Stripe PaymentMethod to a Customer and validate it.
+
+    Reuses ``existing_customer_id`` if the order already has a Stripe Customer,
+    otherwise creates a new one and returns its id so the caller can persist it.
+    The submitted PaymentMethod is attached to that Customer and then validated
+    with a confirmed SetupIntent - only a SetupIntent that reaches the
+    'succeeded' status is treated as a saved, chargeable payment method.
+
+    Card display info (brand/last4/exp_month/exp_year) is fetched live from
+    Stripe via PaymentMethod.retrieve rather than being derived from any raw
+    card data, since raw card numbers/CVC/expiry are never accepted or stored
+    locally - only Stripe's customer_id/payment_method_id strings are.
+
+    On failure (declined card, SetupIntent not confirmed, API error, etc.)
+    returns success=False so the caller can respond with 400 and must not
+    persist a payment_method reference on the order. ``stripe_customer_id`` is
+    still included in the failure result (the created-or-reused id) so a newly
+    created Customer can still be stored even if the card itself was declined.
+    """
+    initialize_stripe()
+
+    if not stripe.api_key:
+        raise ValueError(
+            "STRIPE_API_KEY environment variable not set. "
+            "Please set it to test payment processing."
+        )
+
+    stripe_customer_id = existing_customer_id
+
+    try:
+        if not stripe_customer_id:
+            customer = stripe.Customer.create(
+                email=customer_email,
+                name=customer_name,
+                description=f"Customer for order {order_id}",
+            )
+            stripe_customer_id = customer.id
+
+        stripe.PaymentMethod.attach(
+            stripe_payment_method_id,
+            customer=stripe_customer_id,
+        )
+
+        setup_intent = stripe.SetupIntent.create(
+            customer=stripe_customer_id,
+            payment_method=stripe_payment_method_id,
+            confirm=True,
+            usage="off_session",
+        )
+
+        if setup_intent.status != "succeeded":
+            return {
+                "success": False,
+                "error": (
+                    "Card validation failed: SetupIntent status is "
+                    f"'{setup_intent.status}'"
+                ),
+                "stripe_customer_id": stripe_customer_id,
+            }
+
+        payment_method = stripe.PaymentMethod.retrieve(stripe_payment_method_id)
+        card = payment_method.card
+
+        return {
+            "success": True,
+            "stripe_customer_id": stripe_customer_id,
+            "stripe_payment_method_id": stripe_payment_method_id,
+            "card_brand": card.brand,
+            "card_last4": card.last4,
+            "card_exp_month": card.exp_month,
+            "card_exp_year": card.exp_year,
+        }
+
+    except stripe.error.CardError as e:
+        return {
+            "success": False,
+            "error": f"Card was declined: {e.user_message or str(e)}",
+            "stripe_customer_id": stripe_customer_id,
+        }
+    except stripe.error.AuthenticationError as e:
+        return {
+            "success": False,
+            "error": "Authentication failed - invalid or missing STRIPE_API_KEY",
+            "details": str(e),
+            "stripe_customer_id": stripe_customer_id,
+        }
+    except stripe.error.APIError as e:
+        return {
+            "success": False,
+            "error": f"Stripe API error: {str(e)}",
+            "stripe_customer_id": stripe_customer_id,
+        }
+    except Exception as e:
+        return {
+            "success": False,
+            "error": f"Adding payment method failed: {str(e)}",
+            "stripe_customer_id": stripe_customer_id,
+        }

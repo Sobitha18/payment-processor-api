@@ -25,6 +25,11 @@ class Order(SQLModel, table=True):
     payment_status: str = Field(default="pending")  # pending, completed, failed
     payment_error: str | None = None
 
+    # Stripe references for saved payment methods (opaque Stripe IDs only;
+    # no raw card data is ever stored)
+    stripe_customer_id: str | None = None
+    stripe_payment_method_id: str | None = None
+
     # Metadata
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)

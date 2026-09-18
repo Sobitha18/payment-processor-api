@@ -52,3 +52,26 @@ class PaymentResponse(BaseModel):
     stripe_payment_intent_id: str | None
     total_cents: int
     error: str | None = None
+
+
+class AddPaymentMethodRequest(BaseModel):
+    """Request to attach a payment method to an order.
+
+    Only accepts an opaque Stripe PaymentMethod ID - never raw card
+    number, CVC, or expiry data.
+    """
+
+    order_id: int
+    stripe_payment_method_id: str
+
+
+class PaymentMethodResponse(BaseModel):
+    """Response after successfully saving a payment method on an order."""
+
+    order_id: str
+    stripe_customer_id: str
+    stripe_payment_method_id: str
+    card_brand: str
+    card_last4: str
+    card_exp_month: int
+    card_exp_year: int

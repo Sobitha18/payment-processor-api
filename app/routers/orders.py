@@ -94,6 +94,7 @@ def process_payment(
         total_cents=order.total_cents,
         customer_email=order.customer_email,
         customer_name=order.customer_name,
+        stripe_token=request.stripe_token,
     )
 
     if payment_result["success"]:

@@ -10,8 +10,16 @@ from sqlmodel import Session, select
 
 from ..config import settings
 from ..database import get_session
-from ..models import Order, OrderItem
-from ..schemas import CreateOrderRequest, OrderResponse, PaymentResponse, ProcessPaymentRequest
+from ..models import Order, OrderItem, PaymentCharge
+from ..schemas import (
+    CreateOrderRequest,
+    MultiPaymentResponse,
+    OrderResponse,
+    PaymentMethodResult,
+    PaymentResponse,
+    ProcessMultiPaymentRequest,
+    ProcessPaymentRequest,
+)
 from ..services import payment, stripe_integration
 
 router = APIRouter(prefix="/orders", tags=["orders"])
@@ -112,6 +120,133 @@ def process_payment(
         payment_status=order.payment_status,
         stripe_payment_intent_id=order.stripe_payment_intent_id,
         total_cents=order.total_cents,
+        error=order.payment_error,
+    )
+
+
+@router.post("/process-payment-multi", response_model=MultiPaymentResponse)
+def process_multi_payment(
+    request: ProcessMultiPaymentRequest,
+    session: Session = Depends(get_session),
+) -> MultiPaymentResponse:
+    """Process payment for an order by charging multiple payment methods."""
+
+    order = session.get(Order, request.order_id)
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    if order.payment_status != "pending":
+        raise HTTPException(status_code=400, detail="Order already processed")
+
+    if not request.payment_methods:
+        raise HTTPException(status_code=400, detail="At least one payment method is required")
+
+    if any(method.amount_cents <= 0 for method in request.payment_methods):
+        raise HTTPException(
+            status_code=400, detail="Each payment method amount_cents must be positive"
+        )
+
+    submitted_total = sum(method.amount_cents for method in request.payment_methods)
+    if submitted_total != order.total_cents:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Submitted payment method amounts sum to {submitted_total} cents, "
+                f"which does not match order total of {order.total_cents} cents"
+            ),
+        )
+
+    results: list[PaymentMethodResult] = []
+    order_failed = False
+
+    for method in request.payment_methods:
+        try:
+            payment_result = stripe_integration.process_payment(
+                order_id=order.order_id,
+                total_cents=method.amount_cents,
+                customer_email=order.customer_email,
+                customer_name=order.customer_name,
+                stripe_token=method.stripe_token,
+            )
+        except Exception as e:
+            payment_result = {"success": False, "error": str(e)}
+
+        succeeded = bool(payment_result.get("success")) and payment_result.get("status") in (
+            "succeeded",
+            "processing",
+        )
+
+        if succeeded:
+            charge_id = payment_result.get("stripe_payment_intent_id")
+            results.append(
+                PaymentMethodResult(
+                    stripe_token=method.stripe_token,
+                    amount_cents=method.amount_cents,
+                    success=True,
+                    stripe_charge_id=charge_id,
+                )
+            )
+            session.add(
+                PaymentCharge(
+                    order_id=order.id,
+                    amount_cents=method.amount_cents,
+                    stripe_charge_id=charge_id,
+                    success=True,
+                )
+            )
+        else:
+            if payment_result.get("success"):
+                error = f"Payment did not complete: status={payment_result.get('status')}"
+            else:
+                error = payment_result.get("error", "Payment failed")
+
+            results.append(
+                PaymentMethodResult(
+                    stripe_token=method.stripe_token,
+                    amount_cents=method.amount_cents,
+                    success=False,
+                    error=error,
+                )
+            )
+            session.add(
+                PaymentCharge(
+                    order_id=order.id,
+                    amount_cents=method.amount_cents,
+                    stripe_charge_id=None,
+                    success=False,
+                    error=error,
+                )
+            )
+            order.payment_status = "failed"
+            order.payment_error = error
+            order_failed = True
+            break
+
+    # Remaining methods after the first failure are never attempted.
+    for method in request.payment_methods[len(results):]:
+        results.append(
+            PaymentMethodResult(
+                stripe_token=method.stripe_token,
+                amount_cents=method.amount_cents,
+                success=False,
+            )
+        )
+
+    if not order_failed:
+        order.payment_status = "completed"
+        order.stripe_payment_intent_id = next(
+            (r.stripe_charge_id for r in results if r.success), None
+        )
+
+    session.add(order)
+    session.commit()
+    session.refresh(order)
+
+    return MultiPaymentResponse(
+        order_id=order.order_id,
+        payment_status=order.payment_status,
+        total_cents=order.total_cents,
+        results=results,
         error=order.payment_error,
     )
 

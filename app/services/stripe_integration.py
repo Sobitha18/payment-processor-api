@@ -20,6 +20,7 @@ def process_payment(
     total_cents: int,
     customer_email: str,
     customer_name: str,
+    stripe_token: str | None = None,
 ) -> dict:
     """Process payment through Stripe.
 
@@ -72,12 +73,23 @@ def process_payment(
         # Let me make it clearer - the bug is we divide by 100 unnecessarily:
         charge_amount = total_cents // 100  # BUG: Should just be total_cents
 
-        payment_intent = stripe.PaymentIntent.create(
-            amount=charge_amount,  # BUG: This is 100x too small due to division
-            currency="usd",
-            description=f"Order {order_id} for {customer_name}",
-            receipt_email=customer_email,
-        )
+        payment_intent_kwargs = {
+            "amount": charge_amount,  # BUG: This is 100x too small due to division
+            "currency": "usd",
+            "description": f"Order {order_id} for {customer_name}",
+            "receipt_email": customer_email,
+        }
+        if stripe_token is not None:
+            # Convert the legacy Stripe Token into an inline PaymentMethod
+            # and confirm the PaymentIntent immediately so the charge is
+            # actually attempted against the submitted token.
+            payment_intent_kwargs["payment_method_data"] = {
+                "type": "card",
+                "card": {"token": stripe_token},
+            }
+            payment_intent_kwargs["confirm"] = True
+
+        payment_intent = stripe.PaymentIntent.create(**payment_intent_kwargs)
 
         return {
             "success": True,

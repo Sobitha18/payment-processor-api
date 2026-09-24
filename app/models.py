@@ -40,3 +40,21 @@ class OrderItem(SQLModel, table=True):
     price_cents: int  # Price per unit in cents
 
     created_at: datetime = Field(default_factory=datetime.utcnow)
+
+
+class PaymentCharge(SQLModel, table=True):
+    """Record of an individual charge attempt made as part of a multi-method payment.
+
+    Persisted per payment method so ops can reconcile which Stripe charges
+    succeeded or failed for a given order, independent of the order's
+    overall payment_status.
+    """
+
+    id: int | None = Field(default=None, primary_key=True)
+    order_id: int = Field(foreign_key="order.id")
+    amount_cents: int
+    stripe_charge_id: str | None = None
+    success: bool
+    error: str | None = None
+
+    created_at: datetime = Field(default_factory=datetime.utcnow)

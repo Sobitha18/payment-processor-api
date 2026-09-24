@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .config import settings
 from .database import init_db
-from .routers import orders
+from .routers import orders, payment_methods
 
 app = FastAPI(title=settings.app_name, version=settings.app_version)
 
@@ -27,6 +27,7 @@ def startup():
 
 # Include routers
 app.include_router(orders.router)
+app.include_router(payment_methods.router)
 
 
 @app.get("/health", tags=["meta"])

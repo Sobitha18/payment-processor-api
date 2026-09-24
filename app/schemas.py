@@ -1,6 +1,12 @@
 """Request/response schemas."""
 
-from pydantic import BaseModel
+import re
+
+from pydantic import BaseModel, field_validator
+
+# Simple, dependency-free email shape check (no email-validator package
+# required): local-part@domain.tld with no whitespace.
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 class OrderItemSchema(BaseModel):
@@ -51,4 +57,48 @@ class PaymentResponse(BaseModel):
     payment_status: str
     stripe_payment_intent_id: str | None
     total_cents: int
+    error: str | None = None
+
+
+class AddPaymentMethodRequest(BaseModel):
+    """Request to attach a new Stripe payment method to a customer.
+
+    Only the opaque Stripe token/payment_method_id is accepted here -
+    no raw card details of any kind are accepted or stored.
+    """
+
+    customer_email: str
+    customer_name: str
+    payment_method_id: str
+
+    @field_validator("customer_email")
+    @classmethod
+    def validate_customer_email(cls, value: str) -> str:
+        value = value.strip() if value else value
+        if not value or not _EMAIL_RE.match(value):
+            raise ValueError("customer_email must be a valid, non-empty email address")
+        return value
+
+    @field_validator("customer_name")
+    @classmethod
+    def validate_customer_name(cls, value: str) -> str:
+        value = value.strip() if value else value
+        if not value:
+            raise ValueError("customer_name must not be blank")
+        return value
+
+    @field_validator("payment_method_id")
+    @classmethod
+    def validate_payment_method_id(cls, value: str) -> str:
+        value = value.strip() if value else value
+        if not value:
+            raise ValueError("payment_method_id must not be blank")
+        return value
+
+
+class PaymentMethodResponse(BaseModel):
+    """Response after adding a payment method."""
+
+    stripe_customer_id: str | None = None
+    stripe_payment_method_id: str | None = None
     error: str | None = None

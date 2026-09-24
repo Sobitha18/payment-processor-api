@@ -40,3 +40,31 @@ class OrderItem(SQLModel, table=True):
     price_cents: int  # Price per unit in cents
 
     created_at: datetime = Field(default_factory=datetime.utcnow)
+
+
+class Customer(SQLModel, table=True):
+    """A customer who may have one or more payment methods on file."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    email: str = Field(unique=True, index=True)
+    name: str
+
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+
+
+class PaymentMethod(SQLModel, table=True):
+    """A Stripe payment method attached to a Customer.
+
+    Only opaque Stripe identifiers are stored here - never raw card
+    details of any kind. ``stripe_customer_id`` is denormalized onto each
+    row so the most-recently-inserted PaymentMethod for a customer can be
+    used to look up the Stripe Customer to reuse, without requiring an
+    extra column on Customer itself.
+    """
+
+    id: int | None = Field(default=None, primary_key=True)
+    customer_id: int = Field(foreign_key="customer.id")
+    stripe_customer_id: str
+    stripe_payment_method_id: str
+
+    created_at: datetime = Field(default_factory=datetime.utcnow)

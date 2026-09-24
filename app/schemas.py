@@ -52,3 +52,37 @@ class PaymentResponse(BaseModel):
     stripe_payment_intent_id: str | None
     total_cents: int
     error: str | None = None
+
+
+class PaymentMethodEntry(BaseModel):
+    """A single payment method submitted as part of a multi-method payment request."""
+
+    stripe_token: str
+    amount_cents: int
+
+
+class ProcessMultiPaymentRequest(BaseModel):
+    """Request to process payment for an order using multiple payment methods."""
+
+    order_id: int
+    payment_methods: list[PaymentMethodEntry]
+
+
+class PaymentMethodResult(BaseModel):
+    """Outcome of charging a single payment method within a multi-method payment."""
+
+    stripe_token: str
+    amount_cents: int
+    success: bool
+    stripe_charge_id: str | None = None
+    error: str | None = None
+
+
+class MultiPaymentResponse(BaseModel):
+    """Response after processing a multi-method payment."""
+
+    order_id: str
+    payment_status: str
+    total_cents: int
+    results: list[PaymentMethodResult]
+    error: str | None = None

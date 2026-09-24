@@ -126,6 +126,22 @@ POST /orders/process-payment
 }
 ```
 
+### Process Multi Payment
+Charges an order using multiple payment methods whose `amount_cents` must sum exactly to
+the order's `total_cents`. Each `stripe_token` is a legacy Stripe Token id (e.g. `tok_visa`).
+Methods are charged sequentially; if any charge fails, remaining methods are not attempted
+and any already-succeeded charges are left captured (not refunded).
+```bash
+POST /orders/process-payment-multi
+{
+  "order_id": 1,
+  "payment_methods": [
+    {"stripe_token": "tok_visa", "amount_cents": 6000},
+    {"stripe_token": "tok_mastercard", "amount_cents": 5000}
+  ]
+}
+```
+
 ### Mark Shipped
 ```bash
 POST /orders/mark-shipped/{order_id}
